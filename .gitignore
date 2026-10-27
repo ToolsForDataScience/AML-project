@@ -1,0 +1,16 @@
+# Local datasets and generated data; retain folder placeholders.
+data/*
+!data/.gitkeep
+
+# Python environments and caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Local configuration and macOS files
+.env
+.env.*
+!.env.example
+.DS_Store
