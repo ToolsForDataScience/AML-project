@@ -159,5 +159,12 @@ Run the preprocessing checks:
 python -m unittest discover -s tests -v
 ```
 
-Next milestone: use this graph for the clustering baseline, explicitly defining
-how to symmetrize directed count weights if using an undirected Louvain method.
+## Communities and betweenness
+
+See [Graph clustering and betweenness](docs/CLUSTERING.md) for the Louvain
+implementation, the symmetrization rule (w(u,v) = w(u→v) + w(v→u)), and the
+per-account and per-community outputs:
+
+```bash
+python -m src.run_clustering --month 2022-11
+```
