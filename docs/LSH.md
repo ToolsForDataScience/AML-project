@@ -18,6 +18,10 @@ python -m src.evaluate_lsh --month 2022-11     # evaluation only, reads labels
 python -m unittest discover -s tests -v
 ```
 
+For a walk-through with figures, open
+[notebooks/03_minhash_lsh.ipynb](../notebooks/03_minhash_lsh.ipynb) (saved
+outputs included; it runs in about 5 s).
+
 `run_lsh` writes `data/processed/2022-11/lsh/` and refuses to overwrite it;
 pass `--output-dir` for a fresh copy. No labels are read.
 
