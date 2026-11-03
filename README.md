@@ -168,3 +168,13 @@ per-account and per-community outputs:
 ```bash
 python -m src.run_clustering --month 2022-11
 ```
+
+## Similar accounts with MinHash and LSH
+
+See [MinHash and LSH](docs/LSH.md) for the counterparty sets, the choice of
+bands and rows, the benchmark against exact Jaccard, and the per-account and
+per-community outputs:
+
+```bash
+python -m src.run_lsh --month 2022-11
+```
