@@ -65,8 +65,11 @@ changes. It does not modify the dataset or export a sample.
 
 ```text
 data/          Local datasets and generated data (ignored except .gitkeep)
-notebooks/     Exploration and analysis notebooks
-src/           Future reusable preprocessing and graph code
+docs/          Handoff notes per step, with figures
+notebooks/     Exploration and analysis notebooks, one per step
+report/        LaTeX template for Overleaf and a character counter
+src/           Preprocessing, graph, LSH, scoring, and evaluation code
+tests/         Unit and end-to-end tests
 requirements.txt
 ```
 
@@ -178,3 +181,21 @@ per-community outputs:
 ```bash
 python -m src.run_lsh --month 2022-11
 ```
+
+## Anomaly scores, evaluation, and the whole pipeline
+
+See [Anomaly scoring and evaluation](docs/ANOMALY.md) for the Isolation Forest,
+the features per group, the evaluation on held-out months, and the analyst
+report. One command runs every step for a month and skips steps whose output
+exists:
+
+```bash
+python -m src.run_pipeline --month 2022-12
+```
+
+The ranked list for an analyst is then in
+`data/processed/2022-12/scores/top_groups.md`. The notebooks follow the
+pipeline: `01` data, `02` clustering, `03` LSH, `04` scoring and evaluation.
+
+The report template for Overleaf is [report/main.tex](report/main.tex). Check
+the 11,000-character limit with `python report/count_characters.py`.

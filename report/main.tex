@@ -1,0 +1,61 @@
+% Report template for Overleaf: upload this file and the figures from docs/.
+% Limit: 11,000 characters of body text. Check with
+%   python report/count_characters.py report/main.tex
+% Comments, the title page, figures, tables and references are not counted.
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage[hidelinks]{hyperref}
+
+\title{Detecting Money Laundering Networks in Transaction Graphs}
+\author{Group members and student numbers\\02807 Computational Tools for Data Science, Autumn 2026}
+\date{4 December 2026}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+% Problem, motivation and the three research questions (proposal section 1).
+
+\section{Data}
+% SAML-D, imbalance, development month and evaluation months, currency policy.
+% Sources: notebooks/01_data_exploration.ipynb, docs/NOVEMBER_DATASET.md.
+
+\section{Method}
+
+\subsection{Graph construction}
+% Directed count-weighted edges per month; symmetrization rule (docs/CLUSTERING.md).
+
+\subsection{Louvain communities and betweenness}
+% Phases 1 and 2, whole-graph Q equals the components, subcommunities, exact betweenness.
+% Sources: notebooks/02_graph_clustering.ipynb, docs/CLUSTERING.md.
+
+\subsection{MinHash and LSH}
+% Counterparty sets, choice of b and r, verification. Sources: notebooks/03_minhash_lsh.ipynb, docs/LSH.md.
+
+\subsection{Isolation Forest}
+% Not in the curriculum, so explain it briefly. Features per group.
+% Sources: notebooks/04_anomaly_scoring.ipynb, docs/ANOMALY.md.
+
+\section{Evaluation}
+% Split, metrics, baselines. Results table and figure:
+% \begin{figure}[t]\centering\includegraphics[width=\linewidth]{evaluation_methods.png}
+% \caption{Precision and recall in the top 1,000 accounts.}\end{figure}
+
+\section{Discussion}
+% Which typologies are found and missed, synthetic-data caveats, runtime and memory.
+
+\section{Conclusion}
+
+\begin{thebibliography}{9}
+\bibitem{blondel} V.~D. Blondel, J.-L. Guillaume, R. Lambiotte, E. Lefebvre. Fast unfolding of communities in large networks. \emph{J. Stat. Mech.}, P10008, 2008.
+\bibitem{liu} F.~T. Liu, K.~M. Ting, Z.-H. Zhou. Isolation Forest. \emph{Proc. IEEE ICDM}, 413--422, 2008.
+\bibitem{mmds} J. Leskovec, A. Rajaraman, J.~D. Ullman. \emph{Mining of Massive Datasets}, ch.~3. Cambridge University Press.
+\bibitem{oztas} B. Oztas et al. Enhancing Anti-Money Laundering: Development of a Synthetic Transaction Monitoring Dataset. \emph{IEEE ICEBE}, 47--54, 2023.
+\end{thebibliography}
+
+\end{document}
