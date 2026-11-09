@@ -162,8 +162,8 @@ python -m unittest discover -s tests -v
 ## Communities and betweenness
 
 See [Graph clustering and betweenness](docs/CLUSTERING.md) for the Louvain
-implementation, the symmetrization rule (w(u,v) = w(u→v) + w(v→u)), and the
-per-account and per-community outputs:
+implementation, the symmetrization rule (w(u,v) = w(u→v) + w(v→u)), the
+full-dataset run, and the per-account and per-community outputs:
 
 ```bash
 python -m src.run_clustering --month 2022-11

@@ -90,6 +90,25 @@ def modularity(graph: Graph, membership, resolution: float = 1.0) -> float:
     return float(sigma_in.sum() / two_m - resolution * (sigma_tot ** 2).sum() / two_m ** 2)
 
 
+def component_modularity(graph: Graph, membership, components) -> np.ndarray:
+    """Modularity of each connected component on its own, using that component's 2m.
+
+    Communities must not span components. Unlike whole-graph Q, this is not
+    dominated by the number of components: one community per component gives 0.
+    """
+    membership, components = np.asarray(membership), np.asarray(components)
+    degrees = graph.degrees()
+    rows = membership[graph.rows()]
+    inside = rows == membership[graph.indices]
+    count = int(membership.max()) + 1
+    sigma_in = np.bincount(rows[inside], weights=graph.weights[inside], minlength=count)
+    sigma_tot = np.bincount(membership, weights=degrees, minlength=count)
+    home = np.zeros(count, np.int64)
+    home[membership] = components
+    two_m = np.bincount(components, weights=degrees)[home]
+    return np.bincount(home, weights=sigma_in / two_m - (sigma_tot / two_m) ** 2, minlength=components.max() + 1)
+
+
 def directed_modularity(source, target, weight, membership) -> float:
     """Leicht-Newman (2008): Q_d = 1/m sum_c [W_c - k_out(c) k_in(c) / m]."""
     membership = np.asarray(membership)

@@ -7,7 +7,7 @@ import networkx as nx
 import numpy as np
 
 from src.louvain import (
-    Graph, aggregate, directed_modularity, louvain, modularity, one_level, symmetrize,
+    Graph, aggregate, component_modularity, directed_modularity, louvain, modularity, one_level, symmetrize,
 )
 
 
@@ -65,7 +65,26 @@ class LouvainTests(unittest.TestCase):
         self.assertAlmostEqual(coarse.degrees().sum(), graph.degrees().sum())
         self.assertAlmostEqual(modularity(coarse, np.arange(coarse.n)), modularity(graph, membership))
 
-    def test_component_local_null_model_matches_separate_runs(self):
+    def test_single_component_null_model_equals_global_one(self):
+        _, graph = karate()
+        for seed in range(5):
+            np.testing.assert_array_equal(louvain(graph, seed=seed, components=np.zeros(graph.n, int))[-1],
+                                          louvain(graph, seed=seed)[-1])
+
+    def test_component_modularity_matches_each_component_alone(self):
+        reference, graph = karate()
+        u, v = np.array(reference.get_edgelist()).T
+        n = graph.n
+        twice = Graph.from_edges(2 * n, np.r_[u, u + n], np.r_[v, v + n])
+        components = np.r_[np.zeros(n, int), np.ones(n, int)]
+        first = one_level(graph, seed=1)[0]
+        second = one_level(graph, seed=2)[0]
+        membership = np.r_[first, second + first.max() + 1]
+        np.testing.assert_allclose(component_modularity(twice, membership, components),
+                                   [modularity(graph, first), modularity(graph, second)])
+        np.testing.assert_allclose(component_modularity(twice, components, components), [0, 0], atol=1e-12)
+
+    def test_component_local_null_model_keeps_components_apart(self):
         _, graph = karate()
         u, v = graph.rows(), graph.indices
         keep = u <= v
