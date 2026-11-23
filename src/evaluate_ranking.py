@@ -11,18 +11,18 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import time
 
 import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 from sklearn.ensemble import HistGradientBoostingClassifier
 
+from src.common import PROCESSED, ROOT, timed
 from src.evaluate_lsh import account_labels
 from src.evaluation import ranking_metrics, random_metrics, typology_recall
 from src.features import (ACCOUNT_FEATURES, BEHAVIOUR, GROUP_FEATURES, SIMILARITY, STRUCTURE, account_table,
                           group_table, matrix, transaction_sides)
-from src.run_clustering import ROOT
+from src.plotting import BLUE, GREY, INK, MUTED, ORANGE, style_axis
 from src.score_communities import LEVEL, isolation_scores, rank_accounts
 
 DEVELOPMENT_MONTH = "2022-11"
@@ -39,8 +39,6 @@ GROUP_METHODS = {
     "IF, structure + LSH": (LEVEL, STRUCTURE + SIMILARITY),
     "IF, behaviour only": (LEVEL, BEHAVIOUR),
 }
-BLUE, ORANGE, GREY = "#2a78d6", "#eb6834", "#8a8981"
-INK, MUTED, GRID = "#1a1a19", "#5f5e58", "#e4e3dd"
 
 
 def order(accounts: pl.DataFrame, score) -> np.ndarray:
@@ -75,9 +73,8 @@ def evaluate_month(folder: Path, model: HistGradientBoostingClassifier | None) -
     group_metrics, seconds = {}, {}
     tables = {level: group_table(folder, level, accounts, sides) for level in ("community", "subcommunity")}
     for name, (level, features) in GROUP_METHODS.items():
-        started = time.perf_counter()
-        rankings[name], scored = group_order(accounts, tables[level], level, features)
-        seconds[name] = time.perf_counter() - started
+        with timed(seconds, name):
+            rankings[name], scored = group_order(accounts, tables[level], level, features)
         hit_groups = accounts.filter(pl.col("account").is_in(list(suspicious)))[level].unique()
         holds = scored[level].is_in(hit_groups.implode()).to_numpy()
         group_metrics[name] = {f"group_precision@{k}": float(holds[:k].mean()) for k in (50, 100)}
@@ -112,13 +109,8 @@ def plot_methods(summary: pl.DataFrame, path: Path) -> None:
         for y, value in enumerate(mean):
             axis.text(value + sd[y] + 0.01, y, f"{value:.2f}", va="center", fontsize=8, color=INK)
         axis.set_xlim(0, 1)
-        axis.set_title(title, loc="left", fontsize=10, color=INK)
+        style_axis(axis, title, grid="x")
         axis.set_xlabel("Mean over 8 evaluation months; bars show ± 1 SD", color=MUTED)
-        axis.grid(axis="x", color=GRID, linewidth=0.6)
-        axis.set_axisbelow(True)
-        axis.spines[["top", "right"]].set_visible(False)
-        axis.spines[["left", "bottom"]].set_color(GRID)
-        axis.tick_params(colors=MUTED)
     figure.savefig(path, dpi=160)
 
 
@@ -133,27 +125,21 @@ def plot_typologies(typologies: pl.DataFrame, path: Path, methods: list[str]) ->
         axis.barh(names, [part.get(name, 0.0) for name in names], color=ORANGE if method == MAIN else BLUE,
                   height=0.7)
         axis.set_xlim(0, 1)
-        axis.set_title(method, loc="left", fontsize=9, color=INK)
+        style_axis(axis, method, grid="x")
         axis.set_xlabel("Recall in top 1,000", color=MUTED)
-        axis.grid(axis="x", color=GRID, linewidth=0.6)
-        axis.set_axisbelow(True)
-        axis.spines[["top", "right"]].set_visible(False)
-        axis.spines[["left", "bottom"]].set_color(GRID)
-        axis.tick_params(colors=MUTED)
     figure.savefig(path, dpi=160)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "data" / "processed" / "evaluation")
+    parser.add_argument("--output-dir", type=Path, default=PROCESSED / "evaluation")
     args = parser.parse_args()
-    processed = ROOT / "data" / "processed"
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    model = train_supervised(processed / DEVELOPMENT_MONTH)
+    model = train_supervised(PROCESSED / DEVELOPMENT_MONTH)
     rows, typologies = [], []
     for month, split in [(DEVELOPMENT_MONTH, "development"), *[(m, "evaluation") for m in EVALUATION_MONTHS]]:
         # The supervised model is trained on November, so it is only scored on held-out months.
-        month_rows, month_typologies = evaluate_month(processed / month, model if split == "evaluation" else None)
+        month_rows, month_typologies = evaluate_month(PROCESSED / month, model if split == "evaluation" else None)
         rows += [{"split": split, **row} for row in month_rows]
         typologies += [{"split": split, **row} for row in month_typologies]
         print(month, "done", flush=True)

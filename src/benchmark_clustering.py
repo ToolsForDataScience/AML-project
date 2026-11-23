@@ -7,12 +7,12 @@ are separate from memory runs, since tracemalloc slows Python code down.
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 import json
 from pathlib import Path
 import random
 import time
 import tracemalloc
-from typing import Callable
 
 import igraph as ig
 import matplotlib.pyplot as plt
@@ -20,21 +20,21 @@ import numpy as np
 import polars as pl
 
 from src.betweenness import betweenness, sample_sources
+from src.common import PROCESSED, ROOT
 from src.louvain import Graph, louvain, symmetrize
-from src.run_clustering import ROOT
+from src.plotting import AQUA, BLUE, INK, MUTED, ORANGE, YELLOW, style_axis
 
 # Fixed categorical order; the same method keeps its colour in both panels.
 SERIES = {
-    "louvain_own_seconds": ("Louvain, own", "#2a78d6"),
-    "louvain_igraph_seconds": ("Louvain, igraph", "#eb6834"),
-    "betweenness_own_seconds": ("Betweenness, own", "#1baf7a"),
-    "betweenness_igraph_seconds": ("Betweenness, igraph", "#eda100"),
+    "louvain_own_seconds": ("Louvain, own", BLUE),
+    "louvain_igraph_seconds": ("Louvain, igraph", ORANGE),
+    "betweenness_own_seconds": ("Betweenness, own", AQUA),
+    "betweenness_igraph_seconds": ("Betweenness, igraph", YELLOW),
 }
 MEMORY_SERIES = {
-    "louvain_own_peak_mb": ("Louvain, own", "#2a78d6"),
-    "betweenness_own_peak_mb": ("Betweenness, own", "#1baf7a"),
+    "louvain_own_peak_mb": ("Louvain, own", BLUE),
+    "betweenness_own_peak_mb": ("Betweenness, own", AQUA),
 }
-INK, MUTED, GRID = "#1a1a19", "#5f5e58", "#e4e3dd"
 
 
 def load_windows(csv_path: Path, months: list[int]):
@@ -52,7 +52,7 @@ def load_windows(csv_path: Path, months: list[int]):
                   .group_by("Sender_account", "Receiver_account").agg(pl.col("weight").sum()))
 
 
-def timed(function: Callable) -> float:
+def seconds(function: Callable) -> float:
     started = time.perf_counter()
     function()
     return time.perf_counter() - started
@@ -83,11 +83,11 @@ def measure_window(months: int, edges: pl.DataFrame, seed: int = 0, memory_roots
         "months": months, "accounts": n, "directed_edges": len(source), "undirected_edges": len(u),
         "transactions": int(edges["weight"].sum()), "components": len(parts), "largest_component": max(parts.sizes()),
         "cycle_rank": len(u) - n + len(parts),
-        "louvain_own_seconds": timed(lambda: louvain(graph, seed=seed)),
-        "louvain_per_component_seconds": timed(lambda: louvain(graph, seed=seed, components=components)),
-        "louvain_igraph_seconds": timed(lambda: reference.community_multilevel(weights="weight")),
-        "betweenness_igraph_seconds": timed(lambda: reference.betweenness(directed=False)),
-        "betweenness_own_seconds": timed(lambda: betweenness(graph)),
+        "louvain_own_seconds": seconds(lambda: louvain(graph, seed=seed)),
+        "louvain_per_component_seconds": seconds(lambda: louvain(graph, seed=seed, components=components)),
+        "louvain_igraph_seconds": seconds(lambda: reference.community_multilevel(weights="weight")),
+        "betweenness_igraph_seconds": seconds(lambda: reference.betweenness(directed=False)),
+        "betweenness_own_seconds": seconds(lambda: betweenness(graph)),
         "louvain_own_peak_mb": peak_mb(lambda: louvain(graph, seed=seed)),
         # Working memory does not depend on the number of roots, so a sample is enough.
         "betweenness_own_peak_mb": peak_mb(lambda: betweenness(graph, sample_sources(n, memory_roots, seed))),
@@ -103,12 +103,8 @@ def plot(results: pl.DataFrame, path: Path) -> None:
     for axis, series, title in panels:
         for column, (label, color) in series.items():
             axis.plot(accounts, results[column], color=color, linewidth=2, marker="o", markersize=5, label=label)
-        axis.set_title(title, loc="left", fontsize=10, color=INK)
+        style_axis(axis, title)
         axis.set_xlabel("Accounts in the window (thousands)", color=MUTED)
-        axis.tick_params(colors=MUTED)
-        axis.grid(color=GRID, linewidth=0.6)
-        axis.spines[["top", "right"]].set_visible(False)
-        axis.spines[["left", "bottom"]].set_color(GRID)
         axis.legend(frameon=False, fontsize=9, labelcolor=INK)
     runtime.set_yscale("log")
     memory.set_ylim(bottom=0)
@@ -119,7 +115,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--csv", type=Path, default=ROOT / "data" / "SAML-D.csv")
     parser.add_argument("--months", type=int, nargs="+", default=[1, 2, 4, 8, 11])
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "data" / "processed" / "clustering_benchmark")
+    parser.add_argument("--output-dir", type=Path, default=PROCESSED / "clustering_benchmark")
     args = parser.parse_args()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     rows = []

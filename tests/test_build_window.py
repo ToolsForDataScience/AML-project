@@ -8,8 +8,9 @@ import unittest
 import polars as pl
 
 from src.build_window import build_window
+from src.common import load_month
 from src.prepare_development import SCHEMA
-from src.run_clustering import load_month, run
+from src.run_clustering import run
 
 
 def row(date: str, sender: str, receiver: str, laundering: int = 0) -> dict:
@@ -54,7 +55,7 @@ class BuildWindowTests(unittest.TestCase):
     def test_labels_are_not_written(self):
         out = self.folder / "all"
         manifest = build_window(self.csv, out)
-        written = " ".join(pl.read_parquet(path).columns.__str__() for path in out.glob("*.parquet"))
+        written = " ".join(name for path in out.glob("*.parquet") for name in pl.read_parquet_schema(path))
         self.assertNotIn("laundering", (written + json.dumps(manifest)).lower())
 
     def test_output_runs_through_the_clustering_pipeline(self):

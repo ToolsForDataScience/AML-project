@@ -1,61 +1,260 @@
-% Report template for Overleaf: upload this file and the figures from docs/.
-% Limit: 11,000 characters of body text. Check with
+% Final report for 02807. Upload this file and the figures/ folder to Overleaf.
+% Limit: 11,000 characters without white space. Check with
 %   python report/count_characters.py report/main.tex
-% Comments, the title page, figures, tables and references are not counted.
-\documentclass[11pt,a4paper]{article}
+% Every number below comes from docs/*.md, notebooks 01-04, and data/processed/evaluation/.
+\documentclass[10pt,a4paper,twocolumn]{article}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage[margin=2.5cm]{geometry}
+\usepackage[margin=1.8cm,columnsep=0.7cm]{geometry}
 \usepackage{graphicx}
 \usepackage{booktabs}
 \usepackage{amsmath}
+\usepackage{xcolor}
 \usepackage[hidelinks]{hyperref}
+\graphicspath{{figures/}}
 
-\title{Detecting Money Laundering Networks in Transaction Graphs}
-\author{Group members and student numbers\\02807 Computational Tools for Data Science, Autumn 2026}
+% TODO before submitting: names and student numbers of all group members, and the GitHub link.
+\title{\textbf{Detecting Money-Laundering Networks in Transaction Graphs}\\[2pt]
+\large 02807 Computational Tools for Data Science, Autumn 2026}
+\author{Name 1 (s000000) \and Name 2 (s000000) \and Name 3 (s000000) \and Name 4 (s000000)\\[2pt]
+\small Code and notebooks: \url{https://github.com/ToolsForDataScience/AML-project}}
 \date{4 December 2026}
 
 \begin{document}
 \maketitle
 
+\begin{abstract}
+Banks must find money laundering among millions of transactions while almost no cases are labelled. We
+build an unsupervised pipeline on the synthetic SAML-D data set (9.5 million transactions): a monthly
+transaction graph is split into groups with our own Louvain implementation, betweenness marks the accounts
+linking groups, MinHash/LSH finds accounts with nearly identical counterparties, and an Isolation Forest
+ranks the groups. On eight held-out months, 26\% of the top 1,000 accounts are involved in laundering, about
+90 times the base rate, and half of all suspicious accounts are found after reviewing 2,900 of 307,000.
+Network typologies are found well; typologies defined by amounts or behaviour over time are missed.
+\end{abstract}
+
 \section{Introduction}
-% Problem, motivation and the three research questions (proposal section 1).
+Money laundering hides criminal proceeds by moving them through chains of accounts. Rule-based monitoring
+flags single transactions and produces many false alarms, while the laundering itself is a property of
+\emph{groups} of accounts: mules that pass money on, or several senders paying the same intermediaries.
+Labels are rare and late, so a method that needs none is valuable.
 
-\section{Data}
-% SAML-D, imbalance, development month and evaluation months, currency policy.
-% Sources: notebooks/01_data_exploration.ipynb, docs/NOVEMBER_DATASET.md.
+We ask three questions. (1) Can graph clustering and locality-sensitive hashing find suspicious groups
+without labels? (2) Which laundering typologies are found, and which are missed? (3) How does the result
+compare with simple baselines and a supervised model?
 
-\section{Method}
+\textbf{Outline.} Section~\ref{sec:data} describes the data and the split. Section~\ref{sec:method} covers
+the four steps of the pipeline: the graph, Louvain and betweenness (course topic: graph clustering), MinHash
+and LSH (course topic: similar items), and the Isolation Forest, the method from outside the course.
+Section~\ref{sec:results} evaluates the ranking on held-out months, and Section~\ref{sec:discussion}
+discusses why it works and where it fails.
 
-\subsection{Graph construction}
-% Directed count-weighted edges per month; symmetrization rule (docs/CLUSTERING.md).
+\section{Data}\label{sec:data}
+SAML-D \cite{oztas} is a synthetic transaction-monitoring data set from Kaggle, generated with 28
+typologies, 11 of them normal and 17 laundering. It holds 9,504,852 transactions between 855,460 accounts
+from 7 October 2022 to 23 August 2023. Only 9,873 transactions (0.10\%) are laundering, so accuracy is
+meaningless: labelling everything as normal would score 99.9\%. Amounts are in 13 currencies, 96\% in UK
+pounds. We never add amounts across currencies, and amount features use UK-pound payments only.
 
-\subsection{Louvain communities and betweenness}
-% Phases 1 and 2, whole-graph Q equals the components, subcommunities, exact betweenness.
-% Sources: notebooks/02_graph_clustering.ipynb, docs/CLUSTERING.md.
+We process one calendar month at a time. \textbf{November 2022}, the first complete month, is the
+development month: every design choice was made on it. \textbf{December 2022 to July 2023} are eight
+held-out evaluation months, each scored once with frozen settings. October and August are partial and left
+out. Labels are stored apart from the inputs and are only joined for evaluation. An account counts as
+suspicious if it sends or receives a laundering transaction in the month, giving a base rate of 0.29\%
+(897 of 307,000 accounts per month on average).
+
+\section{Method}\label{sec:method}
+\subsection{Transaction graph}
+Each month becomes a directed graph with one edge per ordered pair of accounts, weighted by the number of
+transactions. November has 297,535 accounts and 284,260 edges. Louvain needs an undirected graph, so we add
+both directions, $w(u,v)=w(u\to v)+w(v\to u)$, which keeps every transaction. Only 6,943 of 277,317 pairs
+trade both ways, and the alternatives (maximum or binary weights) give the same partition (ARI $\geq 0.9997$).
+Direction is kept as in- and out-counts and directed cycles.
+
+The graph is a forest of stars: 20,242 components of at most 116 accounts, a median degree of 1, and only 24
+independent cycles in the whole month. This shapes every later choice.
+
+\subsection{Louvain and betweenness}
+We implemented both phases of Louvain \cite{blondel} on CSR arrays. On Zachary's karate club it matches
+igraph over 100 seeds (mean modularity 0.416 against 0.415, both reaching the optimum 0.4198).
+
+On the whole month, Louvain returns \emph{exactly} the connected components (ARI 1.0). With $2m\approx1.8$
+million, the null-model penalty $k_ik_j/2m$ is negligible inside a small component, so splitting it never
+pays, and its modularity of 0.9999 only reflects the number of components. We therefore run Louvain
+\textbf{inside each component with that component's own $2m$}, implemented as a per-node $2m$ in the same
+code. This splits 1,821 components into 22,320 \emph{subcommunities}. In the 15 largest components
+modularity is 0.58--0.79, our partition agrees with igraph within 0.001 and with Girvan--Newman (NMI
+$\geq0.92$), and ten seeds agree with ARI $\geq0.998$. Single stars are correctly left whole.
+
+Betweenness uses our implementation of Brandes' algorithm \cite{brandes} with hop distances, equal to igraph's exact values.
+Sampling BFS roots, the standard shortcut, fails here: a root only reaches its own component, so 1\% of the
+roots ranks accounts with Spearman $\rho=0.38$, against 0.88 on a connected test graph of the same size.
+Because components are small, exact betweenness is affordable (Section~\ref{sec:scaling}), so we compute it
+exactly. Normalised per component, every star hub would score the maximum, so we use raw betweenness, which
+marks \emph{intermediaries}: accounts joining several stars.
 
 \subsection{MinHash and LSH}
-% Counterparty sets, choice of b and r, verification. Sources: notebooks/03_minhash_lsh.ipynb, docs/LSH.md.
+Accounts controlled by one person tend to pay, or be paid by, the same mules. Each account gets two sets, the
+receivers it paid (\emph{out}) and the senders that paid it (\emph{in}), compared with Jaccard similarity.
+We implemented MinHash with $k=128$ universal hash functions and LSH banding \cite{mmds}. Since every candidate is
+verified with its exact Jaccard similarity, a false positive only costs time, so we chose $b=64$ bands of
+$r=2$ rows, which finds a pair at the threshold $J=0.3$ with probability 0.998. Accounts with one
+counterparty are excluded: two leaves of the same star have identical sets, giving two million trivial pairs.
+In November LSH finds all 113 pairs above the threshold from 228 candidates, and on all 11 months it is
+100--200 times faster than comparing all pairs. LSH links exactly what clustering separates: 144 of 185 pair
+ends lie in different subcommunities.
 
-\subsection{Isolation Forest}
-% Not in the curriculum, so explain it briefly. Features per group.
-% Sources: notebooks/04_anomaly_scoring.ipynb, docs/ANOMALY.md.
+\subsection{Isolation Forest (outside the course)}
+To rank groups without labels we use an Isolation Forest \cite{liu}. It builds random trees, each split
+choosing a random feature and a random value within its range. Anomalies are few and different, so they are
+isolated after fewer splits. With $E[h(x)]$ the mean path length to isolate $x$ and $c(n)$ the mean path
+length of an unsuccessful search in a binary tree of $n$ points, the score is
+\begin{equation}
+s(x,n)=2^{-E[h(x)]/c(n)},
+\end{equation}
+close to 1 for anomalies and at most about 0.5 for normal points. Each tree uses a subsample (256 points, the
+authors' default), which keeps it fast and limits masking between anomalies. We use scikit-learn with 200
+trees, fitted afresh on each month's subcommunities.
 
-\section{Evaluation}
-% Split, metrics, baselines. Results table and figure:
-% \begin{figure}[t]\centering\includegraphics[width=\linewidth]{evaluation_methods.png}
-% \caption{Precision and recall in the top 1,000 accounts.}\end{figure}
+Each subcommunity gets 17 features, log-transformed where unbounded. Structure (Louvain and betweenness):
+size, density, hub share, cycle counts, maximum betweenness, edges leaving the group, and modularity of its
+component. Similarity (LSH): share of members with an LSH partner and the highest Jaccard similarity.
+Behaviour: pass-through (min(in,out)/max(in,out) by transaction count, the mule pattern), cross-border
+share, cash share, transactions per account, and median and maximum UK-pound amounts. We did not invent a
+country risk list; the cross-border and cash shares cover the standard risk factors.
 
-\section{Discussion}
-% Which typologies are found and missed, synthetic-data caveats, runtime and memory.
+The product is a ranked list for an analyst: each group with its score, its most unusual features, its
+intermediaries, and its accounts that behave alike. Groups are turned into an account ranking by taking
+groups in score order and, within a group, accounts by betweenness, so every method below is judged on the
+same accounts.
+
+\section{Results}\label{sec:results}
+We compare with five label-free baselines and one supervised reference: a random order (expected value),
+degree, raw betweenness alone, Isolation Forest on single accounts, and on Louvain's whole-graph communities.
+The reference is gradient boosting trained on November's labels with the account features. Three ablations
+use one feature group at a time. Table~\ref{tab:results} and Figure~\ref{fig:methods} report the means over
+the eight evaluation months.
+
+\begin{table*}[t]
+\centering
+\caption{Ranking quality on the eight evaluation months (mean; $\pm$ standard deviation over months). P@$k$
+and R@$k$ are precision and recall in the top $k$ accounts; \emph{Half} is the number of accounts reviewed
+from the top to find half of the suspicious accounts. Only the last row uses labels.}
+\label{tab:results}
+\begin{tabular}{lrrrrr}
+\toprule
+Method & P@100 & P@1000 & R@1000 & Avg.\ precision & Half \\
+\midrule
+Random (expected) & 0.003 & 0.003 & 0.003 & 0.003 & 153,452 \\
+Degree & 0.01 & 0.01 $\pm$ 0.00 & 0.02 & 0.02 & 17,184 \\
+Isolation Forest on accounts & 0.07 & 0.06 $\pm$ 0.01 & 0.07 & 0.05 & 7,192 \\
+Isolation Forest on whole-graph communities & 0.19 & 0.12 $\pm$ 0.02 & 0.14 & 0.11 & 3,685 \\
+Betweenness alone & 0.90 & 0.24 $\pm$ 0.04 & 0.27 & 0.24 & 8,717 \\
+\textbf{Isolation Forest on subcommunities (ours)} & \textbf{0.43} & \textbf{0.26 $\pm$ 0.02} & \textbf{0.29} & \textbf{0.19} & \textbf{2,919} \\
+\quad ablation: structure only & 0.42 & 0.27 $\pm$ 0.02 & 0.30 & 0.20 & 2,504 \\
+\quad ablation: structure + LSH & 0.43 & 0.28 $\pm$ 0.01 & 0.32 & 0.21 & 2,450 \\
+\quad ablation: behaviour only & 0.00 & 0.01 $\pm$ 0.00 & 0.01 & 0.01 & 40,810 \\
+\midrule
+Gradient boosting (supervised, November labels) & 1.00 & 0.68 $\pm$ 0.04 & 0.76 & 0.79 & 450 \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{evaluation_methods.png}
+\caption{Precision and recall in the top 1,000 accounts per method, mean over the evaluation months with
+$\pm1$ standard deviation. Orange: our method; grey: the supervised reference.}
+\label{fig:methods}
+\end{figure*}
+
+\textbf{RQ1: groups without labels.} Our ranking puts 26\% suspicious accounts in its top 1,000, about 90
+times the base rate, and finds half of them after 2,919 of 307,000 accounts. It is stable: precision lies
+between 0.24 and 0.30 in every month, and November (0.25) is no better than the held-out months, so the
+development month did not flatter the method. 94\% of the top 50 groups hold a suspicious account. Grouping is
+what makes it work: the same model reaches 6\% on single accounts and 12\% on whole-graph communities.
+
+\textbf{RQ2: typologies.} Figure~\ref{fig:typologies} shows recall per typology. Network typologies are found
+with recall 0.4--0.6: Bipartite, Stacked Bipartite, Structuring, Scatter-Gather, Gather-Scatter, Fan-in and
+Fan-out, and Layered Fan-in. Typologies defined by amounts, cash or a change over time are missed (below
+0.1): Behavioural Change, Smurfing, Cash Withdrawal, Over-Invoicing, Single Large and Deposit-Send.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.92\textwidth]{evaluation_typologies.png}
+\caption{Recall in the top 1,000 accounts per typology, mean over the evaluation months.}
+\label{fig:typologies}
+\end{figure*}
+
+\textbf{RQ3: baselines and supervision.} Our method beats degree by a factor of 20. Betweenness alone is
+better at the very top (90\% of its top 100) but runs out: it needs three times as many accounts to reach half
+the recall, while the Isolation Forest combines several signals and keeps finding suspicious groups further
+down. The supervised model is far better (68\%) and finds even the amount-based typologies (recall
+0.65--0.82), but it needs labelled cases. Without any labels, our method reaches 38\% of its precision.
+
+\subsection{Runtime and memory}\label{sec:scaling}
+On all 11 months (855,460 accounts), our Louvain takes 15--26\,s (igraph 4--8\,s), our exact betweenness
+320\,s (igraph 24\,s), LSH a few seconds, and the Isolation Forest 1\,s. Betweenness grows faster than the data, 18
+times the time for 3.3 times the accounts, because components grow with the window. Peak Python memory
+stays below 330\,MB. A new month runs end to end in about 2.5 minutes.
+
+\section{Discussion}\label{sec:discussion}
+\textbf{Why it works.} Normal SAML-D accounts form isolated stars, so an account linking two stars, or several
+accounts sharing the same mules, is rare. Subcommunities, betweenness and LSH all measure exactly that, and
+the ablations confirm that structure carries the signal. LSH adds a little on top (28\% against 27\%).
+
+\textbf{Why it fails.} The behaviour features alone are close to random and slightly dilute the full model
+(26\% against 28\% for structure and LSH). Amount-based typologies look like the many normal accounts with
+similar payment types and amounts; only labels separate them, as the supervised model shows. A change of
+behaviour cannot be seen within one month; comparing each account with its own earlier months is the natural
+next step. We kept the full feature list as our main result because it was fixed on November; switching to
+the better ablation now would mean tuning on the evaluation months.
+
+\textbf{Limitations.} The data are synthetic. Real banks have merchants and payroll accounts linking millions
+of customers, so structure will separate laundering less cleanly, and LSH buckets will be larger. Also,
+longer windows blur the signal: over 11 months 71\% of components are split, against 9\% in one month, so
+the pipeline should run per month.
 
 \section{Conclusion}
+Graph clustering and LSH can find laundering groups without labels. Running Louvain inside each component,
+rather than on the whole graph, was the key decision, and an Isolation Forest on the resulting groups ranks
+26\% suspicious accounts in its top 1,000 on held-out months, about 90 times the base rate. The method finds
+network typologies and misses those defined by amounts and timing, which a supervised model with labels
+still handles far better.
 
 \begin{thebibliography}{9}
-\bibitem{blondel} V.~D. Blondel, J.-L. Guillaume, R. Lambiotte, E. Lefebvre. Fast unfolding of communities in large networks. \emph{J. Stat. Mech.}, P10008, 2008.
+\bibitem{blondel} V.~D. Blondel, J.-L. Guillaume, R. Lambiotte, E. Lefebvre. Fast unfolding of communities in
+large networks. \emph{J. Stat. Mech.}, P10008, 2008.
 \bibitem{liu} F.~T. Liu, K.~M. Ting, Z.-H. Zhou. Isolation Forest. \emph{Proc. IEEE ICDM}, 413--422, 2008.
-\bibitem{mmds} J. Leskovec, A. Rajaraman, J.~D. Ullman. \emph{Mining of Massive Datasets}, ch.~3. Cambridge University Press.
-\bibitem{oztas} B. Oztas et al. Enhancing Anti-Money Laundering: Development of a Synthetic Transaction Monitoring Dataset. \emph{IEEE ICEBE}, 47--54, 2023.
+\bibitem{mmds} J. Leskovec, A. Rajaraman, J.~D. Ullman. \emph{Mining of Massive Datasets}, ch.~3. Cambridge
+University Press, 2020.
+\bibitem{oztas} B. Oztas, D. Cetinkaya, F. Adedoyin, M. Budka, H. Dogan, G. Aksu. Enhancing anti-money
+laundering: development of a synthetic transaction monitoring dataset. \emph{IEEE ICEBE}, 47--54, 2023.
+\bibitem{brandes} U. Brandes. A faster algorithm for betweenness centrality. \emph{J. Math. Sociol.}
+25(2), 2001.
 \end{thebibliography}
+
+\appendix
+\onecolumn
+\section*{Appendix A: Group contributions}
+% TODO: fill in names. Each step has a handoff document in docs/ and a notebook.
+\begin{tabular}{lll}
+\toprule
+Part & Responsible & Files \\
+\midrule
+Data preparation, development month, exploration & Name 1 & \texttt{src/prepare\_development.py}, notebook 01 \\
+Louvain, betweenness, cycles, scaling & Name 2 & \texttt{src/louvain.py}, \texttt{src/betweenness.py}, notebook 02 \\
+MinHash and LSH & Name 3 & \texttt{src/minhash.py}, \texttt{src/run\_lsh.py}, notebook 03 \\
+Features, Isolation Forest, evaluation & Name 4 & \texttt{src/score\_communities.py}, \texttt{src/evaluate\_ranking.py}, notebook 04 \\
+Report & All & \\
+\bottomrule
+\end{tabular}
+
+\section*{Appendix B: Running the code}
+The notebooks \texttt{01}--\texttt{04} in the repository are the code appendix, with saved outputs. Download
+\texttt{SAML-D.csv} from Kaggle into \texttt{data/}, install \texttt{requirements.txt} with Python 3.12, and
+run \texttt{python -m src.run\_pipeline -{}-month YYYY-MM} for each month from 2022-11 to 2023-07, then
+\texttt{python -m src.evaluate\_ranking}. The README describes every step; \texttt{python -m unittest
+discover -s tests} runs 43 tests.
 
 \end{document}

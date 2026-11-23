@@ -9,20 +9,15 @@ held-out months. Builds on [CLUSTERING.md](CLUSTERING.md) and [LSH.md](LSH.md).
 From the repository root, with the environment active:
 
 ```bash
-python -m src.run_pipeline --month 2022-12   # one month, all steps: ~2.5 min
-python -m src.evaluate_ranking               # evaluation, needs Nov 2022 to Jul 2023: ~10 min
+python -m src.run_pipeline                   # November 2022 to July 2023, all steps
+python -m src.run_pipeline --month 2022-12   # or single months; run 2022-11 first
+python -m src.evaluate_ranking               # evaluation, needs all nine months
 python -m unittest discover -s tests -v
 ```
 
 `run_pipeline` runs data preparation (reusing November's category mapping),
 `run_clustering`, `run_lsh` and `score_communities`, skipping any step whose
-output exists. To prepare every month the evaluation needs:
-
-```bash
-for m in 2022-11 2022-12 2023-01 2023-02 2023-03 2023-04 2023-05 2023-06 2023-07; do
-  python -m src.run_pipeline --month $m
-done
-```
+output exists.
 
 For a walk-through with figures, open
 [notebooks/04_anomaly_scoring.ipynb](../notebooks/04_anomaly_scoring.ipynb)
@@ -128,8 +123,10 @@ Base rate 0.29%: on average 897 suspicious accounts among 307,000 per month.
   suspicious account.
 - **Betweenness alone is best at the very top but runs out:** 90% in its top
   100, yet three times as many accounts to reach half the recall.
-- **Groups matter:** the same model reaches 6% on accounts and 12% on the
-  coarse communities.
+- **Scoring subcommunities ranks better:** 26%, against 6% for Isolation Forest
+  on accounts and 12% on the coarse communities. The account comparison is not a
+  clean test of grouping alone: it uses a different feature list, and the group
+  ranking also orders accounts by betweenness within each group.
 - **Structure carries the signal; LSH adds a little; behaviour alone is near
   random** and slightly dilutes the full model. The full list was fixed in
   advance, as in the proposal, so it stays the main result. Switching now would
@@ -168,9 +165,10 @@ Recall in the top 1,000 accounts, averaged over the months.
   Structuring, Scatter-Gather, Gather-Scatter, Layered_Fan_In, Fan_Out, and
   Fan_In. Betweenness alone finds Cycle best (0.62).
 - **Missed (below 0.1):** typologies defined by amounts, cash, or behaviour over
-  time. The supervised model finds most of them (0.65–0.82), so the behaviour
-  features hold the information, but without labels Isolation Forest cannot
-  separate these accounts from normal accounts with similar amounts. Even the
+  time. The supervised model finds most of them (0.65–0.82), so the account
+  features hold some information about them. It also uses the graph features, so
+  this does not show which features matter. Without labels Isolation Forest did
+  not separate these accounts from normal ones. Even the
   supervised model misses Behavioural_Change (0.05–0.07): a change over time
   cannot be seen within one month. Comparing an account with its own earlier
   months is the natural next step.
@@ -178,8 +176,8 @@ Recall in the top 1,000 accounts, averaged over the months.
 ## Runtime
 
 Features and Isolation Forest for one month take about 3 s
-(`scores/manifest.json`). The whole pipeline for a new month takes about 2.5
-minutes, mostly Person 2's exact betweenness. The evaluation over nine months
+(`scores/manifest.json`). The whole pipeline for one month took 73 s for November in one measured run,
+mostly Louvain comparisons and exact betweenness. The evaluation over nine months
 takes about 10 minutes.
 
 ## Caveats
@@ -189,6 +187,11 @@ takes about 10 minutes.
   payroll accounts will be harder.
 - The supervised model is trained on one month only. More labelled months would
   probably raise it further, so it is a conservative upper reference.
+- **November's labels were seen before the final choices.** The scores themselves
+  use no labels, but the diagnostics in CLUSTERING.md and LSH.md had already shown
+  on November which structures go with laundering when the level and the feature
+  list were fixed. November's results are therefore optimistic by design; the
+  eight evaluation months are the fair test.
 - Only the development month was used for decisions. The ablation results are
   reported as found, not used to change the model.
 

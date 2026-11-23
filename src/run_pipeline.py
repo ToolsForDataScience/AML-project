@@ -1,4 +1,4 @@
-"""Run the whole pipeline for one month: data, clustering, LSH, and anomaly scores.
+"""Run the whole pipeline for one or more months: data, clustering, LSH, and anomaly scores.
 
 Steps whose output already exists are skipped, so this is safe to rerun. Later
 months reuse November's category mapping, as Person 1's guide requires.
@@ -9,41 +9,45 @@ import argparse
 import json
 from pathlib import Path
 
+from src.common import PROCESSED, ROOT
+from src.evaluate_ranking import DEVELOPMENT_MONTH, EVALUATION_MONTHS
 from src.prepare_development import prepare
-from src.run_clustering import ROOT, run as run_clustering
+from src.run_clustering import run as run_clustering
 from src.run_lsh import run as run_lsh
 from src.score_communities import score_month
-
-MAPPING_MONTH = "2022-11"
 
 
 def run_pipeline(month: str, csv_path: Path, processed: Path) -> dict:
     folder = processed / month
-    done = {}
+    done = []
     if not (folder / "manifest.json").exists():
-        mapping = processed / MAPPING_MONTH / "category_mapping.json"
-        prepare(csv_path, month, folder, mapping if month != MAPPING_MONTH and mapping.exists() else None)
-        done["prepare"] = True
+        mapping = None if month == DEVELOPMENT_MONTH else processed / DEVELOPMENT_MONTH / "category_mapping.json"
+        if mapping is not None and not mapping.exists():
+            raise FileNotFoundError(f"Run {DEVELOPMENT_MONTH} first: later months reuse its {mapping.name}")
+        prepare(csv_path, month, folder, mapping)
+        done.append("prepare")
     if not (folder / "clustering").exists():
         run_clustering(folder, folder / "clustering")
-        done["clustering"] = True
+        done.append("clustering")
     if not (folder / "lsh").exists():
         run_lsh(folder, folder / "lsh")
-        done["lsh"] = True
+        done.append("lsh")
     if not (folder / "scores").exists():
         score_month(folder, folder / "scores")
-        done["scores"] = True
-    return {"month": month, "ran": sorted(done) or "nothing: all outputs exist",
+        done.append("scores")
+    return {"month": month, "ran": done or "nothing: all outputs exist",
             "report": str(folder / "scores" / "top_groups.md")}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--month", required=True, help="Calendar month, YYYY-MM")
+    parser.add_argument("--month", nargs="+", default=[DEVELOPMENT_MONTH, *EVALUATION_MONTHS],
+                        help="Calendar months, YYYY-MM; default: the development and evaluation months")
     parser.add_argument("--csv", type=Path, default=ROOT / "data" / "SAML-D.csv")
-    parser.add_argument("--processed-dir", type=Path, default=ROOT / "data" / "processed")
+    parser.add_argument("--processed-dir", type=Path, default=PROCESSED)
     args = parser.parse_args()
-    print(json.dumps(run_pipeline(args.month, args.csv, args.processed_dir), indent=2))
+    for month in args.month:
+        print(json.dumps(run_pipeline(month, args.csv, args.processed_dir), indent=2), flush=True)
 
 
 if __name__ == "__main__":

@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import random
-import time
 
 import igraph as ig
 import networkx as nx
@@ -15,33 +13,11 @@ import polars as pl
 from sklearn.metrics import adjusted_rand_score, normalized_mutual_info_score
 
 from src.betweenness import betweenness
+from src.common import PROCESSED, load_month, sha256, timed
 from src.louvain import (SYMMETRIZATION_RULES, Graph, component_modularity, directed_modularity, louvain,
                          modularity, symmetrize)
 
-ROOT = Path(__file__).resolve().parents[1]
 MAX_CYCLE_LENGTH = 8
-
-
-def sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
-
-
-def load_month(folder: Path) -> tuple[pl.DataFrame, pl.DataFrame]:
-    """Return nodes and directed edges with integer endpoint IDs."""
-    nodes = pl.read_parquet(folder / "nodes.parquet")
-    if nodes["node_id"].to_list() != list(range(nodes.height)):
-        raise ValueError("node_id must be 0..n-1 in order")
-    ids = nodes.select("account", "node_id")
-    edges = (pl.read_parquet(folder / "edges.parquet")
-             .join(ids.rename({"account": "source", "node_id": "source_id"}), on="source", how="left")
-             .join(ids.rename({"account": "target", "node_id": "target_id"}), on="target", how="left"))
-    if edges["source_id"].null_count() or edges["target_id"].null_count():
-        raise ValueError("Edge endpoint missing from nodes.parquet")
-    return nodes, edges
 
 
 def directed_cycles(n: int, source: np.ndarray, target: np.ndarray,
@@ -115,79 +91,51 @@ def community_features(level: np.ndarray, nodes: pl.DataFrame, edges: pl.DataFra
             .drop("max_degree", "undirected_edges").sort("community"))
 
 
-def run(folder: Path, output_dir: Path, seed: int = 0, rule: str = "sum",
-        max_cycle_length: int = MAX_CYCLE_LENGTH) -> dict:
-    if output_dir.exists():
-        raise FileExistsError(f"{output_dir} exists; choose another --output-dir")
-    timings = {}
-    started = time.perf_counter()
-    nodes, edges = load_month(folder)
-    n = nodes.height
-    source, target = edges["source_id"].to_numpy(), edges["target_id"].to_numpy()
-    weight = edges["weight"].to_numpy()
-    undirected = symmetrize(n, source, target, weight, rule)
-    graph = Graph.from_edges(n, *undirected)
-    components = np.asarray(ig.Graph(n=n, edges=np.column_stack(undirected[:2]).tolist())
-                            .connected_components().membership)
-    timings["load_and_symmetrize"] = time.perf_counter() - started
-
-    started = time.perf_counter()
-    global_levels = louvain(graph, seed=seed)
-    timings["louvain_global"] = time.perf_counter() - started
-    started = time.perf_counter()
-    local_levels = louvain(graph, seed=seed, components=components)
-    timings["louvain_per_component"] = time.perf_counter() - started
-    community, subcommunity = global_levels[-1], local_levels[-1]
-
-    started = time.perf_counter()
-    reference = ig.Graph(n=n, edges=np.column_stack(undirected[:2]).tolist(),
-                         edge_attrs={"weight": undirected[2].tolist()})
-    ig.set_random_number_generator(random.Random(seed))
-    igraph_levels = reference.community_multilevel(weights="weight", return_levels=True)
-    ig.set_random_number_generator(random)
-    timings["louvain_igraph"] = time.perf_counter() - started
-
-    started = time.perf_counter()
-    scores = betweenness(graph)
-    timings["betweenness_exact"] = time.perf_counter() - started
-    component_size = np.bincount(components)[components]
-    pairs = (component_size - 1) * (component_size - 2) / 2
-    normalized = np.divide(scores, pairs, out=np.zeros(n), where=pairs > 0)
-
-    started = time.perf_counter()
+def compare_symmetrizations(graphs: dict[str, Graph], rule: str, source, target, weight, community: np.ndarray,
+                            subcommunity: np.ndarray, components: np.ndarray, seed: int) -> dict:
+    """Rerun both levels under every symmetrization rule and compare them with the chosen rule."""
     comparison = {}
-    for other in SYMMETRIZATION_RULES:
-        other_graph = graph if other == rule else Graph.from_edges(n, *symmetrize(n, source, target, weight, other))
-        for name, chosen, components_arg in (("community", community, None),
-                                             ("subcommunity", subcommunity, components)):
-            membership = chosen if other == rule else louvain(other_graph, seed=seed, components=components_arg)[-1]
+    for other, graph in graphs.items():
+        for name, chosen, scope in (("community", community, None), ("subcommunity", subcommunity, components)):
+            membership = chosen if other == rule else louvain(graph, seed=seed, components=scope)[-1]
             comparison[f"{other}/{name}"] = {
                 "communities": int(membership.max() + 1),
-                "modularity_undirected": modularity(other_graph, membership),
+                "modularity_undirected": modularity(graph, membership),
                 "modularity_directed": directed_modularity(source, target, weight, membership),
                 "ari_vs_" + rule: adjusted_rand_score(chosen, membership),
                 "nmi_vs_" + rule: normalized_mutual_info_score(chosen, membership),
             }
-    timings["symmetrization_comparison"] = time.perf_counter() - started
+    return comparison
 
-    started = time.perf_counter()
-    cycles = directed_cycles(n, source, target, max_cycle_length)
-    timings["directed_cycles"] = time.perf_counter() - started
-    cycle_lengths = np.array([len(cycle) for cycle in cycles], np.int64)
-    reciprocal = np.zeros(n, np.int64)
-    long_cycles = np.zeros(n, np.int64)
+
+def igraph_louvain(n: int, undirected: tuple[np.ndarray, ...], seed: int) -> list:
+    """igraph's Louvain levels on the same graph, as a check of our implementation."""
+    u, v, w = undirected
+    reference = ig.Graph(n=n, edges=np.column_stack([u, v]).tolist(), edge_attrs={"weight": w.tolist()})
+    ig.set_random_number_generator(random.Random(seed))
+    levels = reference.community_multilevel(weights="weight", return_levels=True)
+    ig.set_random_number_generator(random)
+    return levels
+
+
+def normalize_by_component(scores: np.ndarray, components: np.ndarray) -> np.ndarray:
+    """Divide by the number of pairs of other accounts in the component."""
+    size = np.bincount(components)[components]
+    pairs = (size - 1) * (size - 2) / 2
+    return np.divide(scores, pairs, out=np.zeros(len(scores)), where=pairs > 0)
+
+
+def account_features(nodes: pl.DataFrame, source, target, weight, undirected: tuple[np.ndarray, ...],
+                     components: np.ndarray, community: np.ndarray, subcommunity: np.ndarray,
+                     scores: np.ndarray, cycles: list[list[int]]) -> pl.DataFrame:
+    """Group IDs and label-free graph features per account."""
+    n = nodes.height
+    reciprocal, long_cycles = np.zeros(n, np.int64), np.zeros(n, np.int64)
     for cycle in cycles:
         (reciprocal if len(cycle) == 2 else long_cycles)[cycle] += 1
     u, v, _ = undirected
     crossing = subcommunity[u] != subcommunity[v]
-
-    community_q = component_modularity(graph, community, components)
-    subcommunity_q = component_modularity(graph, subcommunity, components)
-    home = np.zeros(int(subcommunity.max()) + 1, np.int64)
-    home[subcommunity] = components
-    split = np.bincount(home) > 1
-    largest = np.argsort(-np.bincount(components), kind="stable")[:15]
-    node_table = nodes.with_columns(
+    return nodes.with_columns(
         component=pl.Series(components, dtype=pl.UInt32),
         community=pl.Series(community, dtype=pl.UInt32),
         subcommunity=pl.Series(subcommunity, dtype=pl.UInt32),
@@ -195,17 +143,86 @@ def run(folder: Path, output_dir: Path, seed: int = 0, rule: str = "sum",
         in_degree=pl.Series(np.bincount(target, minlength=n), dtype=pl.UInt32),
         out_count=pl.Series(np.bincount(source, weights=weight, minlength=n), dtype=pl.UInt32),
         in_count=pl.Series(np.bincount(target, weights=weight, minlength=n), dtype=pl.UInt32),
-        betweenness=pl.Series(scores), betweenness_norm=pl.Series(normalized),
+        betweenness=pl.Series(scores),
+        betweenness_norm=pl.Series(normalize_by_component(scores, components)),
         reciprocal_partners=pl.Series(reciprocal, dtype=pl.UInt32),
         long_cycles=pl.Series(long_cycles, dtype=pl.UInt32),
         bridge_edges=pl.Series(np.bincount(np.r_[u[crossing], v[crossing]], minlength=n), dtype=pl.UInt32),
     )
+
+
+def level_summary(graph: Graph, levels: list[np.ndarray], source, target, weight,
+                  undirected: tuple[np.ndarray, ...]) -> dict:
+    membership = levels[-1]
+    return {
+        "levels": [int(level.max() + 1) for level in levels],
+        "communities": int(membership.max() + 1),
+        "modularity": modularity(graph, membership),
+        "modularity_directed": directed_modularity(source, target, weight, membership),
+        "disconnected_communities": disconnected_communities(membership, undirected),
+    }
+
+
+def component_summary(component_q: np.ndarray, subcommunity: np.ndarray, components: np.ndarray) -> dict:
+    """How many components per-component Louvain splits, and the modularity of those splits."""
+    home = np.zeros(int(subcommunity.max()) + 1, np.int64)
+    home[subcommunity] = components
+    split = np.bincount(home) > 1
+    largest = np.argsort(-np.bincount(components), kind="stable")[:15]
+    return {
+        "components_split": int(split.sum()),
+        "component_modularity": {
+            "split_components_mean": float(component_q[split].mean()) if split.any() else None,
+            "split_components_min": float(component_q[split].min()) if split.any() else None,
+            "split_components_max": float(component_q[split].max()) if split.any() else None,
+            "components_above_0_3": int((component_q > 0.3).sum()),
+            "largest_15_components": [float(q) for q in component_q[largest]],
+        },
+    }
+
+
+def run(folder: Path, output_dir: Path, seed: int = 0, rule: str = "sum",
+        max_cycle_length: int = MAX_CYCLE_LENGTH) -> dict:
+    if output_dir.exists():
+        raise FileExistsError(f"{output_dir} exists; choose another --output-dir")
+    timings: dict[str, float] = {}
+    with timed(timings, "load_and_symmetrize"):
+        nodes, edges = load_month(folder)
+        n = nodes.height
+        source, target = edges["source_id"].to_numpy(), edges["target_id"].to_numpy()
+        weight = edges["weight"].to_numpy()
+        undirected = symmetrize(n, source, target, weight, rule)
+        graph = Graph.from_edges(n, *undirected)
+        components = np.asarray(ig.Graph(n=n, edges=np.column_stack(undirected[:2]).tolist())
+                                .connected_components().membership)
+    with timed(timings, "louvain_global"):
+        global_levels = louvain(graph, seed=seed)
+    with timed(timings, "louvain_per_component"):
+        local_levels = louvain(graph, seed=seed, components=components)
+    community, subcommunity = global_levels[-1], local_levels[-1]
+    with timed(timings, "louvain_igraph"):
+        igraph_levels = igraph_louvain(n, undirected, seed)
+    with timed(timings, "betweenness_exact"):
+        scores = betweenness(graph)
+    with timed(timings, "symmetrization_comparison"):
+        graphs = {other: graph if other == rule
+                  else Graph.from_edges(n, *symmetrize(n, source, target, weight, other))
+                  for other in SYMMETRIZATION_RULES}
+        comparison = compare_symmetrizations(graphs, rule, source, target, weight, community, subcommunity,
+                                             components, seed)
+    with timed(timings, "directed_cycles"):
+        cycles = directed_cycles(n, source, target, max_cycle_length)
+
+    node_table = account_features(nodes, source, target, weight, undirected, components, community, subcommunity,
+                                  scores, cycles)
+    community_q = component_modularity(graph, community, components)
+    subcommunity_q = component_modularity(graph, subcommunity, components)
     tables = {
         "communities.parquet": community_features(community, node_table, edges, undirected, cycles, community_q),
         "subcommunities.parquet": community_features(subcommunity, node_table, edges, undirected, cycles,
                                                      subcommunity_q).rename({"community": "subcommunity"}),
     }
-
+    lengths, length_counts = np.unique(np.array([len(cycle) for cycle in cycles], np.int64), return_counts=True)
     manifest = {
         "input_folder": folder.name,
         "input_manifest_sha256": sha256(folder / "manifest.json"),
@@ -223,27 +240,12 @@ def run(folder: Path, output_dir: Path, seed: int = 0, rule: str = "sum",
         },
         "results": {
             "community": {
-                "levels": [int(level.max() + 1) for level in global_levels],
-                "communities": int(community.max() + 1),
-                "modularity": modularity(graph, community),
-                "modularity_directed": directed_modularity(source, target, weight, community),
+                **level_summary(graph, global_levels, source, target, weight, undirected),
                 "ari_vs_components": adjusted_rand_score(components, community),
-                "disconnected_communities": disconnected_communities(community, undirected),
             },
             "subcommunity": {
-                "levels": [int(level.max() + 1) for level in local_levels],
-                "communities": int(subcommunity.max() + 1),
-                "modularity": modularity(graph, subcommunity),
-                "modularity_directed": directed_modularity(source, target, weight, subcommunity),
-                "components_split": int(split.sum()),
-                "disconnected_communities": disconnected_communities(subcommunity, undirected),
-                "component_modularity": {
-                    "split_components_mean": float(subcommunity_q[split].mean()) if split.any() else None,
-                    "split_components_min": float(subcommunity_q[split].min()) if split.any() else None,
-                    "split_components_max": float(subcommunity_q[split].max()) if split.any() else None,
-                    "components_above_0_3": int((subcommunity_q > 0.3).sum()),
-                    "largest_15_components": [float(q) for q in subcommunity_q[largest]],
-                },
+                **level_summary(graph, local_levels, source, target, weight, undirected),
+                **component_summary(subcommunity_q, subcommunity, components),
             },
             "igraph_multilevel": {
                 "levels": [len(level) for level in igraph_levels],
@@ -257,10 +259,9 @@ def run(folder: Path, output_dir: Path, seed: int = 0, rule: str = "sum",
         "symmetrization_comparison": comparison,
         "directed_cycles": {
             "max_length": max_cycle_length,
-            "by_length": {str(length): int(count)
-                          for length, count in zip(*np.unique(cycle_lengths, return_counts=True))},
-            "accounts_on_reciprocal_pair": int((reciprocal > 0).sum()),
-            "accounts_on_long_cycle": int((long_cycles > 0).sum()),
+            "by_length": {str(length): count for length, count in zip(lengths.tolist(), length_counts.tolist())},
+            "accounts_on_reciprocal_pair": int((node_table["reciprocal_partners"] > 0).sum()),
+            "accounts_on_long_cycle": int((node_table["long_cycles"] > 0).sum()),
         },
         "betweenness": "exact Brandes, hop distance, undirected; betweenness_norm divides by "
                        "(n_c-1)(n_c-2)/2 with n_c the component size",
@@ -284,7 +285,7 @@ def main() -> None:
     parser.add_argument("--symmetrization", choices=SYMMETRIZATION_RULES, default="sum")
     parser.add_argument("--max-cycle-length", type=int, default=MAX_CYCLE_LENGTH)
     args = parser.parse_args()
-    folder = args.input_dir or ROOT / "data" / "processed" / args.month
+    folder = args.input_dir or PROCESSED / args.month
     manifest = run(folder, args.output_dir or folder / "clustering", args.seed, args.symmetrization,
                    args.max_cycle_length)
     print(json.dumps({key: manifest[key] for key in ("components", "results", "directed_cycles",

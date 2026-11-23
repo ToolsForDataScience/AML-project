@@ -11,10 +11,9 @@ import numpy as np
 import polars as pl
 import scipy
 
+from src.common import ROOT, load_month, sha256
 from src.minhash import Sets, candidate_probability, choose_bands, exact_pairs, similar_pairs
-from src.run_clustering import load_month, sha256
 
-ROOT = Path(__file__).resolve().parents[1]
 # out: the receivers an account pays; in: the senders that pay it.
 PROFILES = ("out", "in")
 

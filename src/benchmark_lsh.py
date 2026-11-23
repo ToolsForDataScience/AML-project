@@ -19,9 +19,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 
+from src.common import ROOT
 from src.minhash import (Sets, candidate_probability, choose_bands, estimated_jaccard, exact_pairs, jaccard,
                          lsh_candidates, signatures, similar_pairs)
-from src.run_clustering import ROOT
 
 COLORS = {"out": "#2a78d6", "in": "#eb6834"}
 BAND_CHOICES = {(42, 3): "#2a78d6", (64, 2): "#eb6834"}

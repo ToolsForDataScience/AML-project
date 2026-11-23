@@ -12,8 +12,8 @@ from pathlib import Path
 
 import polars as pl
 
+from src.common import PROCESSED, ROOT, sha256
 from src.prepare_development import SCHEMA, build_graph, month_bounds
-from src.run_clustering import ROOT, sha256
 
 
 def load_transactions(csv_path: Path) -> pl.DataFrame:
@@ -30,7 +30,7 @@ def build_window(csv_path: Path, output_dir: Path | None = None, first: str | No
     transactions = load_transactions(csv_path)
     first = first or transactions["timestamp"].min().strftime("%Y-%m")
     last = last or transactions["timestamp"].max().strftime("%Y-%m")
-    output_dir = output_dir or ROOT / "data" / "processed" / f"{first}_{last}"
+    output_dir = output_dir or PROCESSED / f"{first}_{last}"
     if output_dir.exists():
         raise FileExistsError(f"{output_dir} exists; choose another --output-dir")
     start, end = month_bounds(first)[0], month_bounds(last)[1]

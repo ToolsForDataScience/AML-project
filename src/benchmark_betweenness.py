@@ -17,10 +17,11 @@ import numpy as np
 import polars as pl
 
 from src.betweenness import betweenness, sample_sources
+from src.common import PROCESSED, load_month
 from src.louvain import Graph, symmetrize
-from src.run_clustering import ROOT, load_month
+from src.plotting import BLUE, MUTED, ORANGE, style_axis
 
-COLORS = {"Barabási–Albert": "#2a78d6", "SAML-D November": "#eb6834"}
+COLORS = {"Barabási–Albert": BLUE, "SAML-D November": ORANGE}
 
 
 def spearman(a: np.ndarray, b: np.ndarray) -> float:
@@ -72,12 +73,10 @@ def plot(results: pl.DataFrame, path: Path) -> None:
             axis.set_yscale("log")
         else:
             axis.set_ylim(-0.05, 1.05)
-        axis.set_title(title, loc="left", fontsize=10)
-        axis.set_xlabel("Share of nodes used as BFS roots")
-        axis.grid(color="#e4e3dd", linewidth=0.6)
-        axis.spines[["top", "right"]].set_visible(False)
+        style_axis(axis, title)
+        axis.set_xlabel("Share of nodes used as BFS roots", color=MUTED)
     axes[0].text(0.02, 0.97, "dotted: igraph exact", transform=axes[0].transAxes, fontsize=8,
-                 va="top", color="#5f5e58")
+                 va="top", color=MUTED)
     axes[1].legend(frameon=False, fontsize=9, loc="lower right")
     figure.savefig(path, dpi=160)
 
@@ -89,7 +88,7 @@ def main() -> None:
     parser.add_argument("--seeds", type=int, default=3)
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
-    folder = ROOT / "data" / "processed" / args.month
+    folder = PROCESSED / args.month
     output_dir = args.output_dir or folder / "betweenness_benchmark"
     output_dir.mkdir(parents=True, exist_ok=True)
 

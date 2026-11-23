@@ -13,9 +13,9 @@ from pathlib import Path
 import numpy as np
 import polars as pl
 
+from src.common import ROOT, load_month
 from src.minhash import exact_pairs
-from src.run_clustering import load_month
-from src.run_lsh import PROFILES, ROOT, profile_sets
+from src.run_lsh import PROFILES, profile_sets
 
 
 def account_labels(folder: Path) -> pl.DataFrame:

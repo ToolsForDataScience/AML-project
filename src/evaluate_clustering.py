@@ -10,12 +10,11 @@ import argparse
 import json
 from pathlib import Path
 
-import numpy as np
 import polars as pl
 from sklearn.metrics import roc_auc_score
 
+from src.common import PROCESSED
 from src.evaluate_lsh import account_labels
-from src.run_clustering import ROOT
 
 LEVELS = {"community": "communities.parquet", "subcommunity": "subcommunities.parquet"}
 ACCOUNT_SCORES = ("degree", "betweenness", "betweenness_norm", "bridge_edges", "reciprocal_partners", "long_cycles")
@@ -126,7 +125,7 @@ def main() -> None:
     parser.add_argument("--input-dir", type=Path)
     parser.add_argument("--clustering-dir", type=Path, help="default: <input-dir>/clustering")
     args = parser.parse_args()
-    folder = args.input_dir or ROOT / "data" / "processed" / args.month
+    folder = args.input_dir or PROCESSED / args.month
     clustering_dir = args.clustering_dir or folder / "clustering"
     result = evaluate(folder, clustering_dir)
     (clustering_dir / "evaluation.json").write_text(json.dumps(result, indent=2) + "\n")

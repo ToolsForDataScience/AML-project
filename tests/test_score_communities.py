@@ -39,7 +39,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_pipeline_scores_every_group_and_account(self):
         result = run_pipeline("2022-11", self.csv, self.processed)
-        self.assertEqual(result["ran"], ["clustering", "lsh", "prepare", "scores"])
+        self.assertEqual(result["ran"], ["prepare", "clustering", "lsh", "scores"])
         self.assertEqual(run_pipeline("2022-11", self.csv, self.processed)["ran"], "nothing: all outputs exist")
         scores = self.processed / "2022-11" / "scores"
         groups = pl.read_parquet(scores / "group_scores.parquet")
@@ -58,6 +58,10 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(accounts.filter(pl.col("account").is_in(["S1", "S2"]))["behaves_alike"].all())
         report = (scores / "top_groups.md").read_text(encoding="utf-8")
         self.assertIn("# Most unusual subcommunity groups, 2022-11", report)
+
+    def test_later_months_require_the_development_mapping(self):
+        with self.assertRaises(FileNotFoundError):
+            run_pipeline("2022-12", self.csv, self.processed)
 
     def test_evaluation_runs_every_method(self):
         run_pipeline("2022-11", self.csv, self.processed)

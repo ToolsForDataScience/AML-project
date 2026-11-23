@@ -11,15 +11,14 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import time
 
 import numpy as np
 import polars as pl
 import sklearn
 from sklearn.ensemble import IsolationForest
 
+from src.common import PROCESSED, timed
 from src.features import GROUP_FEATURES, HOME_CURRENCY, account_table, group_table, matrix, transaction_sides
-from src.run_clustering import ROOT
 
 LEVEL = "subcommunity"
 N_ESTIMATORS = 200
@@ -93,14 +92,13 @@ def score_month(folder: Path, output_dir: Path | None = None, level: str = LEVEL
     output_dir = output_dir or folder / "scores"
     if output_dir.exists():
         raise FileExistsError(f"{output_dir} exists; choose another --output-dir")
-    started = time.perf_counter()
-    sides = transaction_sides(folder)
-    accounts = account_table(folder, sides)
-    groups = group_table(folder, level, accounts, sides)
-    feature_seconds = time.perf_counter() - started
-    started = time.perf_counter()
-    scores = isolation_scores(matrix(groups, GROUP_FEATURES))
-    forest_seconds = time.perf_counter() - started
+    timings: dict[str, float] = {}
+    with timed(timings, "features"):
+        sides = transaction_sides(folder)
+        accounts = account_table(folder, sides)
+        groups = group_table(folder, level, accounts, sides)
+    with timed(timings, "isolation_forest"):
+        scores = isolation_scores(matrix(groups, GROUP_FEATURES))
     groups = (groups.with_columns(anomaly_score=pl.Series(scores),
                                   unusual_features=pl.Series(unusual_features(groups, GROUP_FEATURES)))
               .sort(["anomaly_score", level], descending=[True, False])
@@ -113,7 +111,7 @@ def score_month(folder: Path, output_dir: Path | None = None, level: str = LEVEL
         "isolation_forest": {"n_estimators": N_ESTIMATORS, "max_samples": MAX_SAMPLES, "random_state": SEED},
         "amount_policy": f"Amount features use {HOME_CURRENCY} payments only",
         "score_quantiles": {str(q): float(np.quantile(scores, q)) for q in (0.5, 0.9, 0.99, 1.0)},
-        "runtime_seconds": {"features": round(feature_seconds, 2), "isolation_forest": round(forest_seconds, 2)},
+        "runtime_seconds": {name: round(seconds, 2) for name, seconds in timings.items()},
         "versions": {"polars": pl.__version__, "numpy": np.__version__, "scikit-learn": sklearn.__version__},
     }
     output_dir.mkdir(parents=True)
@@ -131,7 +129,7 @@ def main() -> None:
     parser.add_argument("--input-dir", type=Path)
     parser.add_argument("--output-dir", type=Path)
     args = parser.parse_args()
-    folder = args.input_dir or ROOT / "data" / "processed" / args.month
+    folder = args.input_dir or PROCESSED / args.month
     print(json.dumps(score_month(folder, args.output_dir), indent=2))
 
 
