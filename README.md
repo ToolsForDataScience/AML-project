@@ -1,10 +1,31 @@
 # AML-project
 
-02807 Computational Tools for Data Science: exploring money-laundering patterns
-in the synthetic SAML-D transaction dataset.
+02807 Computational Tools for Data Science: detecting money-laundering networks in
+the synthetic SAML-D transaction dataset with Louvain, betweenness, MinHash/LSH,
+and Isolation Forest.
 
-**Teammates: start with [Generate the November development dataset](docs/NOVEMBER_DATASET.md)**
-for the download link, setup commands, expected counts, and role-specific input files.
+## Reproduce the results
+
+1. Set up the environment and download the dataset (next two sections).
+2. From the repository root, run:
+
+```bash
+python -m src.run_pipeline       # data, clustering, LSH, and scores for Nov 2022 to Jul 2023
+python -m src.evaluate_ranking   # metrics and figures on the eight held-out months
+```
+
+3. Read the notebooks in order. They contain saved outputs, and rerun from the
+   files above:
+
+| Notebook | Step | Notes |
+| --- | --- | --- |
+| [01_data_exploration](notebooks/01_data_exploration.ipynb) | Data and November graph | [NOVEMBER_DATASET.md](docs/NOVEMBER_DATASET.md) |
+| [02_graph_clustering](notebooks/02_graph_clustering.ipynb) | Louvain and betweenness | [CLUSTERING.md](docs/CLUSTERING.md) |
+| [03_minhash_lsh](notebooks/03_minhash_lsh.ipynb) | Similar accounts | [LSH.md](docs/LSH.md) |
+| [04_anomaly_scoring](notebooks/04_anomaly_scoring.ipynb) | Isolation Forest and evaluation | [ANOMALY.md](docs/ANOMALY.md) |
+
+Notebooks 02 and 04 also show optional benchmarks and evaluations; the commands
+are in the notes. Run the tests with `python -m unittest discover -s tests -v`.
 
 ## Setup
 
@@ -17,7 +38,12 @@ python -m pip install -r requirements.txt
 python -m ipykernel install --sys-prefix --name aml-project --display-name "Python (AML-project)"
 ```
 
-Dependencies cover Polars, NumPy, Matplotlib, NetworkX, igraph, scikit-learn,
+On Windows PowerShell, use `py -3.12 -m venv .venv` and
+`.\.venv\Scripts\Activate.ps1` for the first two commands. If installation fails
+on a long path, create the environment at a short one, such as
+`%USERPROFILE%\.venvs\aml-project`.
+
+Dependencies cover Polars, NumPy, SciPy, Matplotlib, NetworkX, igraph, scikit-learn,
 and Jupyter. Direct dependencies are pinned to the versions used to execute the
 initial notebook; transitive dependencies are not locked.
 
@@ -65,8 +91,10 @@ changes. It does not modify the dataset or export a sample.
 
 ```text
 data/          Local datasets and generated data (ignored except .gitkeep)
-notebooks/     Exploration and analysis notebooks
-src/           Future reusable preprocessing and graph code
+docs/          Handoff notes per step, with figures
+notebooks/     Exploration and analysis notebooks, one per step
+src/           Preprocessing, graph, LSH, scoring, and evaluation code
+tests/         Unit and end-to-end tests
 requirements.txt
 ```
 
@@ -159,5 +187,35 @@ Run the preprocessing checks:
 python -m unittest discover -s tests -v
 ```
 
-Next milestone: use this graph for the clustering baseline, explicitly defining
-how to symmetrize directed count weights if using an undirected Louvain method.
+## Communities and betweenness
+
+See [Graph clustering and betweenness](docs/CLUSTERING.md) for the Louvain
+implementation, the symmetrization rule (w(u,v) = w(u→v) + w(v→u)), the
+full-dataset run, and the per-account and per-community outputs:
+
+```bash
+python -m src.run_clustering --month 2022-11
+```
+
+## Similar accounts with MinHash and LSH
+
+See [MinHash and LSH](docs/LSH.md) for the counterparty sets, the choice of
+bands and rows, the benchmark against exact Jaccard, and the per-account and
+per-community outputs:
+
+```bash
+python -m src.run_lsh --month 2022-11
+```
+
+## Anomaly scores, evaluation, and the whole pipeline
+
+See [Anomaly scoring and evaluation](docs/ANOMALY.md) for the Isolation Forest,
+the features per group, the evaluation on held-out months, and the analyst
+report. One command runs every step and skips steps whose output exists:
+
+```bash
+python -m src.run_pipeline --month 2022-11 2022-12
+```
+
+The ranked list for an analyst is then in
+`data/processed/2022-12/scores/top_groups.md`.
