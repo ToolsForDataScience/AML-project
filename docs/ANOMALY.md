@@ -204,7 +204,6 @@ takes about 10 minutes.
 | [src/evaluation.py](../src/evaluation.py) | precision@k, recall@k, average precision, recall per typology |
 | [src/evaluate_ranking.py](../src/evaluate_ranking.py) | All methods on the development and evaluation months, figures |
 | [src/run_pipeline.py](../src/run_pipeline.py) | Every step for one month |
-| [report/main.tex](../report/main.tex), [report/count_characters.py](../report/count_characters.py) | Overleaf template and the 11,000-character check |
 | [notebooks/04_anomaly_scoring.ipynb](../notebooks/04_anomaly_scoring.ipynb) | Walk-through with figures and saved outputs |
 | [tests/](../tests/) | `test_evaluation.py`, `test_score_communities.py` |
 
